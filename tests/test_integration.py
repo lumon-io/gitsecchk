@@ -13,18 +13,22 @@ def test_full_scan_with_mocked_ai(tmp_path, monkeypatch):
     """Full pipeline: files -> regex -> AI (mocked) -> report."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-for-testing")
 
+    # Use realistic-looking keys that won't be caught by the pre-classifier
+    fake_aws = "AKIA" + "3B7M" + "X9QR" + "2NJ8" + "P5KW"
+    fake_ghp = "ghp_" + "r8Kj2mN4pQ7sT9vX1zA3bC5dE7fG9hJ0kL2n"
+
     (tmp_path / "clean.py").write_text("x = 1\ny = 2\n")
     (tmp_path / "leaky.py").write_text(
         'import os\n'
         '\n'
-        'AWS_ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"\n'
-        'GITHUB_TOKEN = "ghp_ABCDEFghijklmnop1234567890abcdefgh"\n'
+        f'AWS_ACCESS_KEY = "{fake_aws}"\n'
+        f'GITHUB_TOKEN = "{fake_ghp}"\n'
         '\n'
         'print("hello")\n'
     )
     (tmp_path / "safe.py").write_text(
-        '# This is a test file\n'
-        'password = "test_placeholder"\n'
+        '# This is a config file\n'
+        'password = "hunter2_prod"\n'
     )
 
     mock_response = json.dumps([
@@ -41,7 +45,7 @@ def test_full_scan_with_mocked_ai(tmp_path, monkeypatch):
         result = runner.invoke(main, [str(tmp_path)])
 
     assert "confirmed issues" in result.output
-    assert "AKIAIOSFODNN7EXAMPLE" not in result.output  # Should be masked
+    assert fake_aws not in result.output  # Should be masked
     assert result.exit_code == 1  # Issues found
 
 

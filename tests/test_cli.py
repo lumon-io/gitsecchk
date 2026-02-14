@@ -30,7 +30,9 @@ def test_cli_clean_repo(tmp_path):
 def test_cli_with_secret_no_api_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    (tmp_path / "config.py").write_text('AWS_KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    # Use a realistic-looking key without example markers so pre-classify won't catch it
+    fake_key = "AKIA" + "3B7M" + "X9QR" + "2NJ8" + "P5KW"
+    (tmp_path / "config.py").write_text(f'AWS_KEY = "{fake_key}"\n')
     runner = CliRunner()
     result = runner.invoke(main, [str(tmp_path)])
     assert result.exit_code != 0

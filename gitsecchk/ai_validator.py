@@ -2,9 +2,11 @@
 
 import json
 import os
+import re
 import sys
 import time
 from abc import ABC, abstractmethod
+from typing import Optional
 
 import anthropic
 import openai
@@ -13,15 +15,120 @@ from gitsecchk.models import Candidate, Confidence, Finding, Verdict
 
 BATCH_SIZE = 5
 
+# Well-known example/placeholder values that are never real secrets
+KNOWN_EXAMPLES = {
+    "AKIAIOSFODNN7EXAMPLE",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "AKIAI44QH8DHBEXAMPLE",
+    "je7MtGbClwBF/2Zp9Utk/h3yCo8nvbEXAMPLEKEY",
+}
+
+# Substrings in the matched line that indicate example/placeholder values
+EXAMPLE_MARKERS = [
+    "EXAMPLE", "example.com", "example.org", "example.net",
+    "placeholder", "PLACEHOLDER",
+    "your-key-here", "your_key_here", "YOUR_KEY",
+    "change-me", "changeme", "CHANGEME",
+    "insert-key", "INSERT_KEY",
+    "xxxx", "XXXX",
+    "dummy", "DUMMY",
+    "sample", "SAMPLE",
+    "<your", "<insert", "<api",
+    "ABCDEFghijklmnop", "abcdefghijklmnop",  # Sequential alphabetical patterns
+    "1234567890abcdef", "abc123def456",
+]
+
+# Path segments indicating test/doc context
+TEST_PATH_SEGMENTS = [
+    "/tests/", "/test_", "test_", "/docs/", "/examples/",
+    "/fixtures/", "/mocks/", "/spec/", "__tests__/",
+    "/plans/",
+]
+
+
+def pre_classify(candidate: Candidate) -> Optional[Finding]:
+    """Classify obvious test data without calling the AI.
+
+    Returns a Finding if the candidate is clearly test data, None otherwise.
+    """
+    line = candidate.matched_line
+
+    # Check for known example values
+    for known in KNOWN_EXAMPLES:
+        if known in line:
+            return Finding(
+                candidate=candidate,
+                verdict=Verdict.TEST_DATA,
+                confidence=Confidence.HIGH,
+                reasoning=f"Contains well-known example value ({known[:20]}...)",
+            )
+
+    # Check for example/placeholder markers in the value
+    for marker in EXAMPLE_MARKERS:
+        if marker in line:
+            return Finding(
+                candidate=candidate,
+                verdict=Verdict.TEST_DATA,
+                confidence=Confidence.HIGH,
+                reasoning=f"Contains example/placeholder marker: {marker}",
+            )
+
+    # Database URLs with non-real hosts
+    if candidate.pattern_name == "Database Connection URL":
+        if re.search(r"://[^@]*@(localhost|127\.0\.0\.1|0\.0\.0\.0|db\.example)", line):
+            return Finding(
+                candidate=candidate,
+                verdict=Verdict.TEST_DATA,
+                confidence=Confidence.HIGH,
+                reasoning="Database URL uses localhost or example domain",
+            )
+
+    # Private key headers without actual key content (just the header line)
+    if candidate.pattern_name == "Private Key Header":
+        has_key_body = any(
+            re.search(r"[A-Za-z0-9+/=]{40,}", ctx_line)
+            for ctx_line in candidate.context_after
+        )
+        if not has_key_body:
+            return Finding(
+                candidate=candidate,
+                verdict=Verdict.TEST_DATA,
+                confidence=Confidence.HIGH,
+                reasoning="Private key header without actual key body (likely a test pattern match)",
+            )
+
+    # assert statements are test code
+    if line.strip().startswith("assert "):
+        return Finding(
+            candidate=candidate,
+            verdict=Verdict.TEST_DATA,
+            confidence=Confidence.HIGH,
+            reasoning="Value appears inside an assert statement (test code)",
+        )
+
+    return None
+
+
+def _file_context_hint(file_path: str) -> str:
+    """Return a hint about the file's likely purpose based on its path."""
+    path_lower = file_path.lower()
+    for segment in TEST_PATH_SEGMENTS:
+        if segment in path_lower:
+            if "/docs/" in path_lower or "/plans/" in path_lower:
+                return " [DOCUMENTATION FILE]"
+            return " [TEST FILE]"
+    return ""
+
 
 def build_prompt(candidates: list[Candidate]) -> str:
     """Build the AI prompt for a batch of candidates."""
     items = []
     for i, c in enumerate(candidates):
         context = "\n".join(c.context_before + [f">>> {c.matched_line}"] + c.context_after)
+        hint = _file_context_hint(c.file_path)
         items.append(
             f"Candidate {i}:\n"
-            f"  File: {c.file_path}\n"
+            f"  File: {c.file_path}{hint}\n"
             f"  Line: {c.line_number}\n"
             f"  Pattern: {c.pattern_name}\n"
             f"  Code context:\n{context}\n"
@@ -30,7 +137,22 @@ def build_prompt(candidates: list[Candidate]) -> str:
 
     return (
         "You are a security analyst reviewing code for leaked secrets.\n"
-        "For each candidate below, determine if it is a real secret or a false positive.\n\n"
+        "For each candidate below, determine if it is a REAL, PRODUCTION secret "
+        "or if it is test data, an example, or a false positive.\n\n"
+        "IMPORTANT classification guidelines:\n"
+        "- Files marked [TEST FILE] or [DOCUMENTATION FILE] very likely contain "
+        "example values, not real secrets. Classify these as test_data unless "
+        "the value is clearly a real credential.\n"
+        "- Values in assert statements, test functions (test_*), or example code "
+        "blocks are test data.\n"
+        "- Values with obvious patterns (sequential letters like ABCDEF, repeated "
+        "chars, dictionary words like 'hunter2', 'my_secret_123', 's3cret') are "
+        "placeholders, not real secrets.\n"
+        '- Database URLs with hosts like "db.example.com", "localhost", or '
+        '"cluster.mongodb.net" in documentation are examples.\n'
+        "- A real secret has high entropy and appears in production code (settings, "
+        "config, deployment files), not in tests or docs.\n"
+        "- When in doubt for test/doc files, prefer test_data over confirmed_secret.\n\n"
         f"{candidates_text}\n\n"
         "Respond with a JSON array. Each element must have:\n"
         '- "index": the candidate number (integer)\n'
@@ -175,12 +297,27 @@ def get_validator(provider: str) -> BaseValidator:
 
 
 def validate_candidates(candidates: list[Candidate], provider: str = "claude") -> list[Finding]:
-    """Validate all candidates in batches using the specified AI provider."""
-    validator = get_validator(provider)
-    all_findings: list[Finding] = []
+    """Validate all candidates in batches using the specified AI provider.
 
-    for i in range(0, len(candidates), BATCH_SIZE):
-        batch = candidates[i:i + BATCH_SIZE]
+    Obvious test data is pre-classified locally to save API calls.
+    Remaining candidates are sent to the AI in batches.
+    """
+    all_findings: list[Finding] = []
+    needs_ai: list[Candidate] = []
+
+    for c in candidates:
+        finding = pre_classify(c)
+        if finding:
+            all_findings.append(finding)
+        else:
+            needs_ai.append(c)
+
+    if not needs_ai:
+        return all_findings
+
+    validator = get_validator(provider)
+    for i in range(0, len(needs_ai), BATCH_SIZE):
+        batch = needs_ai[i:i + BATCH_SIZE]
         findings = validator.validate(batch)
         all_findings.extend(findings)
 
