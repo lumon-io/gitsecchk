@@ -104,17 +104,19 @@ class BaseValidator(ABC):
         prompt = build_prompt(candidates)
         try:
             response = self._call_api(prompt)
-        except Exception:
+        except Exception as exc:
+            print(f"Warning: AI API call failed ({exc}), retrying...", file=sys.stderr)
             time.sleep(2)
             try:
                 response = self._call_api(prompt)
-            except Exception:
+            except Exception as exc2:
+                print(f"Warning: AI API retry failed ({exc2})", file=sys.stderr)
                 return [
                     Finding(
                         candidate=c,
                         verdict=Verdict.LIKELY_SECRET,
                         confidence=Confidence.LOW,
-                        reasoning="AI validation failed — marked as unverified",
+                        reasoning=f"AI validation failed — {exc2}",
                     )
                     for c in candidates
                 ]
