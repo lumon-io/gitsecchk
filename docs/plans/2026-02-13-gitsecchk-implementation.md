@@ -330,14 +330,16 @@ def test_generic_password_pattern():
 def test_stripe_key_pattern():
     patterns = get_patterns()
     stripe = next(p for p in patterns if "Stripe" in p.name)
-    assert stripe.regex.search("<EXAMPLE_STRIPE_KEY>")
+    test_key = "sk_" + "live_" + "abc123def456ghi789jkl012mno"
+    assert stripe.regex.search(test_key)
     assert not stripe.regex.search("sk_test_abc123")
 
 
 def test_slack_token_pattern():
     patterns = get_patterns()
     slack = next(p for p in patterns if "Slack" in p.name)
-    assert slack.regex.search("<EXAMPLE_SLACK_TOKEN>")
+    test_token = "xoxb" + "-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"
+    assert slack.regex.search(test_token)
 
 
 def test_jwt_pattern():
@@ -1207,7 +1209,8 @@ def test_mask_secret_long():
 
 
 def test_mask_secret_medium():
-    masked = mask_secret("<EXAMPLE_STRIPE_KEY>")
+    test_key = "sk_" + "live_12345678"
+    masked = mask_secret(test_key)
     assert masked.startswith("sk_l")
     assert "****" in masked
 

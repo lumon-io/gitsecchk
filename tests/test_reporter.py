@@ -19,7 +19,8 @@ def test_mask_secret_long():
 
 
 def test_mask_secret_medium():
-    masked = mask_secret("<EXAMPLE_STRIPE_KEY>")
+    test_key = "sk_" + "live_12345678"
+    masked = mask_secret(test_key)
     assert masked.startswith("sk_l")
     assert "****" in masked
 
