@@ -4,7 +4,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from gitsecchk.models import Finding, ScanResult, Severity, Verdict
+from gitsecchk.models import Confidence, Finding, ScanResult, Severity, Verdict, is_actionable
 
 SEVERITY_COLORS = {
     Severity.CRITICAL: "bold red",
@@ -32,13 +32,14 @@ def format_report(result: ScanResult, verbose: bool = False) -> str:
             f"No potential secrets found. Clean!"
         )
 
-    issues = [
+    issues = [f for f in result.findings if is_actionable(f)]
+    unverified = [
         f for f in result.findings
-        if f.verdict in (Verdict.CONFIRMED_SECRET, Verdict.LIKELY_SECRET)
+        if f.verdict == Verdict.LIKELY_SECRET and f.confidence == Confidence.LOW
     ]
     non_issues = [
         f for f in result.findings
-        if f.verdict not in (Verdict.CONFIRMED_SECRET, Verdict.LIKELY_SECRET)
+        if not is_actionable(f) and f not in unverified
     ]
 
     lines: list[str] = []
@@ -50,7 +51,7 @@ def format_report(result: ScanResult, verbose: bool = False) -> str:
     )
     lines.append("")
 
-    if not issues and not verbose:
+    if not issues and not unverified and not verbose:
         lines.append(
             f"0 confirmed issues. "
             f"{len(non_issues)} candidates were classified as false positives or test data."
@@ -68,6 +69,17 @@ def format_report(result: ScanResult, verbose: bool = False) -> str:
         lines.append(f"  AI reasoning: {finding.reasoning}")
         lines.append(f"  Confidence: {finding.confidence.value}")
         lines.append("")
+
+    if unverified:
+        lines.append(f"--- {len(unverified)} Unverified (AI validation failed) ---")
+        lines.append("")
+        for finding in unverified:
+            c = finding.candidate
+            lines.append(f"UNVERIFIED: {c.file_path}:{c.line_number}")
+            lines.append(f"  Type: {c.pattern_name}")
+            lines.append(f"  Match: {mask_secret(c.matched_line)}")
+            lines.append(f"  Reason: {finding.reasoning}")
+            lines.append("")
 
     if verbose and non_issues:
         lines.append("--- False Positives / Test Data ---")
@@ -91,9 +103,10 @@ def print_report(result: ScanResult, verbose: bool = False) -> None:
         console.print(f"\n[green]{report_text}[/green]")
         return
 
-    issues = [
+    issues = [f for f in result.findings if is_actionable(f)]
+    unverified = [
         f for f in result.findings
-        if f.verdict in (Verdict.CONFIRMED_SECRET, Verdict.LIKELY_SECRET)
+        if f.verdict == Verdict.LIKELY_SECRET and f.confidence == Confidence.LOW
     ]
 
     issue_count = len(issues)
@@ -104,7 +117,7 @@ def print_report(result: ScanResult, verbose: bool = False) -> None:
         f"[{color}][bold]{issue_count}[/bold] confirmed issues[/{color}]\n"
     )
 
-    if not issues and not verbose:
+    if not issues and not unverified and not verbose:
         console.print("[green]0 confirmed issues.[/green] All candidates were false positives or test data.")
         return
 
@@ -120,10 +133,20 @@ def print_report(result: ScanResult, verbose: bool = False) -> None:
         console.print(f"  Confidence: {finding.confidence.value}")
         console.print()
 
+    if unverified:
+        console.print(f"[yellow]--- {len(unverified)} Unverified (AI validation failed) ---[/yellow]\n")
+        for finding in unverified:
+            c = finding.candidate
+            console.print(f"[yellow]UNVERIFIED[/yellow]: {c.file_path}:{c.line_number}")
+            console.print(f"  Type: {c.pattern_name}")
+            console.print(f"  Match: {mask_secret(c.matched_line)}")
+            console.print(f"  Reason: [italic]{finding.reasoning}[/italic]")
+            console.print()
+
     if verbose:
         non_issues = [
             f for f in result.findings
-            if f.verdict not in (Verdict.CONFIRMED_SECRET, Verdict.LIKELY_SECRET)
+            if not is_actionable(f) and f not in unverified
         ]
         if non_issues:
             console.print("[dim]--- False Positives / Test Data ---[/dim]\n")

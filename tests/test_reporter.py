@@ -3,7 +3,7 @@ from io import StringIO
 from gitsecchk.reporter import format_report, mask_secret
 from gitsecchk.models import (
     Candidate, Finding, ScanResult,
-    Severity, Verdict, Confidence,
+    Severity, Verdict, Confidence, is_actionable,
 )
 
 
@@ -79,3 +79,21 @@ def test_format_report_verbose_shows_false_positives():
     result = ScanResult(files_scanned=10, candidates=[candidate], findings=[finding])
     output = format_report(result, verbose=True)
     assert "FALSE_POSITIVE" in output or "false_positive" in output.lower()
+
+
+def test_format_report_shows_unverified_separately():
+    candidate = Candidate(
+        file_path="app.py", line_number=10,
+        matched_line='TOKEN = "abc123secret"',
+        pattern_name="Generic API Key", severity=Severity.MEDIUM,
+        context_before=[], context_after=[],
+    )
+    finding = Finding(
+        candidate=candidate, verdict=Verdict.LIKELY_SECRET,
+        confidence=Confidence.LOW, reasoning="AI validation failed — marked as unverified",
+    )
+    result = ScanResult(files_scanned=5, candidates=[candidate], findings=[finding])
+    output = format_report(result, verbose=False)
+    assert "0 confirmed issues" in output
+    assert "UNVERIFIED" in output
+    assert "app.py" in output

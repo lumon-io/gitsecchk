@@ -98,7 +98,7 @@ PATTERNS: list[SecretPattern] = [
     ),
     SecretPattern(
         name="Hardcoded Fallback Secret",
-        regex=re.compile(r"""(?i)(?:SECRET_KEY|PASSWORD|API_KEY|TOKEN|BEARER)['"]\s*,\s*['"][^'"]{6,}['"]"""),
+        regex=re.compile(r"""(?i)(?:SECRET_KEY|PASSWORD|API_KEY|TOKEN|BEARER)['"]\s*,\s*['"][^\s'"]{6,}['"]"""),
         severity=Severity.HIGH,
         description="Hardcoded fallback value for a secret in environment variable lookup",
     ),

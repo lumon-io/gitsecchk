@@ -68,6 +68,17 @@ def test_jwt_pattern():
     assert jwt.regex.search("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
 
 
+def test_hardcoded_fallback_pattern():
+    patterns = get_patterns()
+    fb = next(p for p in patterns if "Fallback" in p.name)
+    # Should match real fallback secrets (no spaces in value)
+    assert fb.regex.search("SECRET_KEY', 'my-real-secret-key'")
+    assert fb.regex.search('PASSWORD", "supersecret123"')
+    # Should NOT match form choice labels that contain spaces
+    assert not fb.regex.search("password','Accept sessions via password'")
+    assert not fb.regex.search("PASSWORD', 'Enter your password here'")
+
+
 def test_all_patterns_have_required_fields():
     for p in get_patterns():
         assert p.name, "Pattern must have a name"

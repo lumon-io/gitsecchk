@@ -1,4 +1,4 @@
-from gitsecchk.models import SecretPattern, Candidate, Finding, ScanResult, Severity, Verdict, Confidence
+from gitsecchk.models import SecretPattern, Candidate, Finding, ScanResult, Severity, Verdict, Confidence, is_actionable
 
 
 def test_severity_ordering():
@@ -79,6 +79,33 @@ def test_scan_result_issue_count_excludes_false_positives():
                         confidence=Confidence.HIGH, reasoning="Real")
     result = ScanResult(files_scanned=10, candidates=[candidate], findings=[fp, confirmed])
     assert result.issue_count == 1
+
+
+def test_issue_count_excludes_low_confidence_likely_secret():
+    candidate = Candidate(
+        file_path="a.py", line_number=1, matched_line="x",
+        pattern_name="test", severity=Severity.HIGH,
+        context_before=[], context_after=[],
+    )
+    unverified = Finding(candidate=candidate, verdict=Verdict.LIKELY_SECRET,
+                         confidence=Confidence.LOW, reasoning="AI validation failed")
+    confirmed = Finding(candidate=candidate, verdict=Verdict.CONFIRMED_SECRET,
+                        confidence=Confidence.HIGH, reasoning="Real")
+    result = ScanResult(files_scanned=10, candidates=[candidate], findings=[unverified, confirmed])
+    assert result.issue_count == 1
+    assert is_actionable(confirmed)
+    assert not is_actionable(unverified)
+
+
+def test_is_actionable_likely_secret_medium_confidence():
+    candidate = Candidate(
+        file_path="a.py", line_number=1, matched_line="x",
+        pattern_name="test", severity=Severity.HIGH,
+        context_before=[], context_after=[],
+    )
+    finding = Finding(candidate=candidate, verdict=Verdict.LIKELY_SECRET,
+                      confidence=Confidence.MEDIUM, reasoning="Probably real")
+    assert is_actionable(finding)
 
 
 def test_secret_pattern():

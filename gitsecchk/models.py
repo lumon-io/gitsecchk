@@ -60,7 +60,17 @@ class ScanResult:
 
     @property
     def issue_count(self) -> int:
-        return sum(
-            1 for f in self.findings
-            if f.verdict in (Verdict.CONFIRMED_SECRET, Verdict.LIKELY_SECRET)
-        )
+        return sum(1 for f in self.findings if is_actionable(f))
+
+
+def is_actionable(finding: Finding) -> bool:
+    """Return True if the finding should count as a confirmed issue.
+
+    LIKELY_SECRET with LOW confidence (AI failure / parse error) is excluded
+    since the AI could not actually verify it.
+    """
+    if finding.verdict == Verdict.CONFIRMED_SECRET:
+        return True
+    if finding.verdict == Verdict.LIKELY_SECRET and finding.confidence != Confidence.LOW:
+        return True
+    return False
