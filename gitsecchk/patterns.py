@@ -89,6 +89,19 @@ PATTERNS: list[SecretPattern] = [
         severity=Severity.MEDIUM,
         description="JSON Web Token — may contain session or auth claims",
     ),
+    # Hardcoded defaults in env lookups
+    SecretPattern(
+        name="Django Insecure Secret Key",
+        regex=re.compile(r"django-insecure-[^\s'\"]{10,}"),
+        severity=Severity.CRITICAL,
+        description="Django secret key with insecure default — used for session signing and CSRF",
+    ),
+    SecretPattern(
+        name="Hardcoded Fallback Secret",
+        regex=re.compile(r"""(?i)(?:SECRET_KEY|PASSWORD|API_KEY|TOKEN|BEARER)['"]\s*,\s*['"][^'"]{6,}['"]"""),
+        severity=Severity.HIGH,
+        description="Hardcoded fallback value for a secret in environment variable lookup",
+    ),
 ]
 
 
