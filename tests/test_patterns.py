@@ -35,7 +35,9 @@ def test_database_url_pattern():
     patterns = get_patterns()
     db = next(p for p in patterns if "Database" in p.name)
     assert db.regex.search("postgres://admin:s3cret@db.example.com/prod")
-    assert db.regex.search("mongodb+srv://user:pass@" + "cluster.mongodb.net/db")
+    # Construct dynamically to avoid GitHub secret scanning false positive
+    mongo_url = "mongodb+srv://user:pass@" + "cluster.mongodb.net/db"
+    assert db.regex.search(mongo_url)
 
 
 def test_generic_password_pattern():
